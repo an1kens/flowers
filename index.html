@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lily Bloom</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0a0a; }
+    #canvas { display: block; width: 100%; height: 100%; }
+    #video { display: none; }
+    #overlay {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(10, 10, 10, 0.92); color: #f0e8ec; font-family: Georgia, serif;
+      font-size: 1.25rem; letter-spacing: 0.02em; z-index: 10; pointer-events: none;
+      transition: opacity 0.4s;
+    }
+    #overlay.hidden { opacity: 0; visibility: hidden; }
+    #hint {
+      position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
+      color: rgba(255, 255, 255, 0.35); font-family: monospace; font-size: 0.85rem;
+      pointer-events: none; z-index: 5; opacity: 0; transition: opacity 0.6s;
+    }
+    #hint.visible { opacity: 1; }
+  </style>
+</head>
+<body>
+  <video id="video" playsinline autoplay muted></video>
+  <canvas id="canvas"></canvas>
+  <div id="overlay">loading hand tracking…</div>
+  <div id="hint">show your hands ✋ — pinch to grow</div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script>
+  'use strict';
+
+  // ─── Utilities ───────────────────────────────────────────────────────────
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const DEG = Math.PI / 180;
+
+  function seededRandom(seed) {
+    let s = seed >>> 0;
+    return () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  function dist2d(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function lerpColor(hexA, hexB, t) {
+    const pa = parseInt(hexA.slice(1), 16);
+    const pb = parseInt(hexB.slice(1), 16);
+    const r = Math.round(lerp(pa >> 16, pb >> 16, t));
+    const g = Math.round(lerp((pa >> 8) & 255, (pb >> 8) & 255, t));
+    const b = Math.round(lerp(pa & 255, pb & 255, t));
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function smoothstep(e0, e1, x) {
+    const t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  // ─── Tracking ──────────────────────────────────────────────────────────────
+  const Tracking = (() => {
+    const SMOOTH = 0.12;
+    const PINCHED = 0.04;
+    const state = {
+      grow: 0,
+      bloom: 0,
+      targetGrow: 0,
+      targetBloom: 0,
+      hands: [],
+      lastHandTime: 0,
+    };
+
+    // Bloom needs a wider finger span than grow to reach 1; [ ] adjusts at runtime
+    const pinchCfg = { growOpen: 0.88, bloomOpen: 1.32, bloomCurve: 1.3 };
+
+    let swapHands = false;
+    let mode = 'DIRECT'; // DIRECT | LATCH
+    let handsReady = false;
+
+    function computePinch(landmarks, openMax) {
+      const pinchDist = dist2d(landmarks[4], landmarks[8]);
+      const scale = dist2d(landmarks[0], landmarks[9]);
+      if (scale < 0.001) return 0;
+      const ratio = pinchDist / scale;
+      return clamp((ratio - PINCHED) / (openMax - PINCHED), 0, 1);
+    }
+
+    function mapBloom(raw) {
+      return Math.pow(raw, pinchCfg.bloomCurve);
+    }
+
+    function adjustBloomRange(delta) {
+      pinchCfg.bloomOpen = clamp(pinchCfg.bloomOpen + delta, 0.95, 1.75);
+    }
+
+    function getBloomOpen() { return pinchCfg.bloomOpen; }
+
+    function resolveLabel(label) {
+      // Mirror flips visual left/right vs MediaPipe labels
+      const mirrored = label === 'Left' ? 'Right' : 'Left';
+      return mirrored;
+    }
+
+    let resetting = false;
+
+    function onResults(results) {
+      handsReady = true;
+      const detected = [];
+
+      if (results.multiHandLandmarks && results.multiHandedness) {
+        for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+          const landmarks = results.multiHandLandmarks[i];
+          const label = results.multiHandedness[i]?.label ?? 'Right';
+          const side = resolveLabel(label);
+          detected.push({
+            label: side,
+            pinch: computePinch(landmarks, pinchCfg.growOpen),
+            pinchBloom: computePinch(landmarks, pinchCfg.bloomOpen),
+            thumb: { x: 1 - landmarks[4].x, y: landmarks[4].y },
+            index: { x: 1 - landmarks[8].x, y: landmarks[8].y },
+            wrist: { x: 1 - landmarks[0].x, y: landmarks[0].y },
+          });
+        }
+      }
+
+      state.hands = detected;
+      if (detected.length > 0) state.lastHandTime = performance.now();
+      if (resetting) return;
+
+      const growHand = swapHands ? 'Right' : 'Left';
+      const bloomHand = swapHands ? 'Left' : 'Right';
+
+      const growH = detected.find(h => h.label === growHand);
+      const bloomH = detected.find(h => h.label === bloomHand);
+      if (growH) state.targetGrow = growH.pinch;
+      if (bloomH) state.targetBloom = mapBloom(bloomH.pinchBloom);
+    }
+
+    function update() {
+      const apply = (current, target) => {
+        if (mode === 'LATCH') {
+          if (target > current) return current + (target - current) * SMOOTH;
+          return current;
+        }
+        return current + (target - current) * SMOOTH;
+      };
+      state.grow = apply(state.grow, state.targetGrow);
+      state.bloom = apply(state.bloom, state.targetBloom);
+    }
+
+    function setMode(m) { mode = m; }
+    function toggleMode() { mode = mode === 'DIRECT' ? 'LATCH' : 'DIRECT'; }
+    function toggleSwap() { swapHands = !swapHands; }
+    function getMode() { return mode; }
+    function isReady() { return handsReady; }
+
+    function resetTargets() {
+      resetting = true;
+      state.targetGrow = 0;
+      state.targetBloom = 0;
+    }
+
+    function endReset() { resetting = false; }
+    function isResetting() { return resetting; }
+
+    function getSwayTargetX() {
+      const center = 0.68;
+      const { hands } = state;
+      if (hands.length === 0) return center;
+
+      let x;
+      const left = hands.find(h => h.label === 'Left');
+      const right = hands.find(h => h.label === 'Right');
+      if (left && right) {
+        x = (left.wrist.x + right.wrist.x) * 0.5;
+      } else {
+        x = hands[0].wrist.x;
+      }
+
+      const influence = 0.18;
+      return center + clamp(x - center, -0.07, 0.07) * influence;
+    }
+
+    return {
+      state, onResults, update, setMode, toggleMode, toggleSwap,
+      getMode, isReady, resetTargets, endReset, isResetting, getSwayTargetX,
+      adjustBloomRange, getBloomOpen,
+    };
+  })();
+
+  const BOUQUET_SCALE = 0.86;
+  const FLOWER_HEAD_SCALE = 1.28;
+  const STEM_HEAD_BIAS = 0.07;
+
+  // Dense triangular fan — 14 stems, upper-right crown + lower fill
+  const BOUQUET_FAN = [
+    { headX: 0.50, headY: 0.38, baseOff: -0.052, cpX: 0.46, cpY: 0.88, scale: 0.74, tilt: -0.34, faceOff:  0.30 },
+    { headX: 0.54, headY: 0.33, baseOff: -0.044, cpX: 0.50, cpY: 0.82, scale: 0.82, tilt: -0.28, faceOff:  0.22 },
+    { headX: 0.57, headY: 0.36, baseOff: -0.040, cpX: 0.53, cpY: 0.86, scale: 0.78, tilt: -0.24, faceOff:  0.26 },
+    { headX: 0.61, headY: 0.30, baseOff: -0.032, cpX: 0.58, cpY: 0.76, scale: 0.88, tilt: -0.14, faceOff:  0.12 },
+    { headX: 0.65, headY: 0.32, baseOff: -0.024, cpX: 0.62, cpY: 0.78, scale: 0.86, tilt: -0.10, faceOff:  0.08 },
+    { headX: 0.69, headY: 0.28, baseOff: -0.012, cpX: 0.67, cpY: 0.72, scale: 0.96, tilt: -0.05, faceOff:  0.03 },
+    { headX: 0.72, headY: 0.29, baseOff:  0.000, cpX: 0.70, cpY: 0.73, scale: 1.00, tilt:  0.00, faceOff:  0.00 },
+    { headX: 0.75, headY: 0.28, baseOff:  0.008, cpX: 0.73, cpY: 0.72, scale: 0.96, tilt:  0.05, faceOff: -0.03 },
+    { headX: 0.79, headY: 0.30, baseOff:  0.018, cpX: 0.77, cpY: 0.76, scale: 0.88, tilt:  0.12, faceOff: -0.10 },
+    { headX: 0.83, headY: 0.33, baseOff:  0.028, cpX: 0.81, cpY: 0.82, scale: 0.82, tilt:  0.22, faceOff: -0.18 },
+    { headX: 0.87, headY: 0.36, baseOff:  0.038, cpX: 0.85, cpY: 0.86, scale: 0.74, tilt:  0.30, faceOff: -0.26 },
+    { headX: 0.62, headY: 0.31, baseOff: -0.020, cpX: 0.60, cpY: 0.74, scale: 0.72, tilt:  0.16, faceOff: -0.08 },
+    { headX: 0.70, headY: 0.30, baseOff: -0.006, cpX: 0.68, cpY: 0.73, scale: 0.74, tilt:  0.06, faceOff: -0.02 },
+    { headX: 0.78, headY: 0.31, baseOff:  0.010, cpX: 0.76, cpY: 0.74, scale: 0.72, tilt: -0.10, faceOff:  0.06 },
+    { headX: 0.85, headY: 0.32, baseOff:  0.026, cpX: 0.83, cpY: 0.75, scale: 0.70, tilt:  0.20, faceOff: -0.14 },
+  ];
+
+  // ─── Lily ──────────────────────────────────────────────────────────────────
+  class Lily {
+    constructor(index, rng, layout) {
+      this.index = index;
+      this.rng = rng;
+      this.layout = layout;
+
+      this.swaySpeed = lerp(0.5, 1.2, rng());
+      this.swayPhase = rng() * Math.PI * 2;
+      this.faceBias = lerp(-0.08, 0.08, rng());
+
+      this.speckles = [];
+      for (let t = 0; t < 22; t++) {
+        this.speckles.push({
+          u: lerp(0.08, 0.42, rng()),
+          v: lerp(-0.22, 0.22, rng()),
+          r: lerp(0.004, 0.012, rng()),
+        });
+      }
+
+      this.leafSlots = [];
+      const leafCount = 5 + Math.floor(rng() * 2);
+      for (let li = 0; li < leafCount; li++) {
+        this.leafSlots.push({
+          t: lerp(0.22, 0.78, li / (leafCount - 1) + rng() * 0.06),
+          side: rng() > 0.5 ? 1 : -1,
+          len: lerp(0.85, 1.18, rng()),
+          droop: lerp(0.12, 0.50, rng()),
+        });
+      }
+      this._stemAngle = 0;
+    }
+
+    linePoint(ax, ay, tx, ty, t) {
+      return { x: ax + (tx - ax) * t, y: ay + (ty - ay) * t };
+    }
+
+    stemPoint(anchorX, anchorY, w, h, grow, swayRad) {
+      const g = clamp(grow, 0, 1);
+      const L = this.layout;
+      const ax = anchorX + L.baseOff * w;
+      const ay = anchorY;
+      const tx = L.headX * w + swayRad * w * 4;
+      const ty = clamp((L.headY + STEM_HEAD_BIAS) * h, 0, h);
+
+      const pt = this.linePoint(ax, ay, tx, ty, g);
+      const pt2 = this.linePoint(ax, ay, tx, ty, clamp(g - 0.02, 0, 1));
+      this._stemAngle = Math.atan2(pt.y - pt2.y, pt.x - pt2.x) + Math.PI / 2;
+
+      return { x: pt.x, y: pt.y, ax, ay, tx, ty, g };
+    }
+
+    drawStem(ctx, sp, stemW) {
+      if (sp.g <= 0.004) return;
+      const grad = ctx.createLinearGradient(sp.ax, sp.ay, sp.x, sp.y);
+      grad.addColorStop(0, '#8a7050');
+      grad.addColorStop(0.18, '#6d8a48');
+      grad.addColorStop(0.55, '#4e7a38');
+      grad.addColorStop(1, '#5a9448');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = lerp(stemW * 1.35, stemW * 0.48, sp.g);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sp.ax, sp.ay);
+      ctx.lineTo(sp.x, sp.y);
+      ctx.stroke();
+    }
+
+    drawLeaves(ctx, sp, flowerSize) {
+      if (sp.g < 0.10) return;
+      const leafLen = flowerSize * 2.1;
+      const leafW = flowerSize * 0.28;
+
+      for (const leaf of this.leafSlots) {
+        const lt = leaf.t * sp.g;
+        const lp = this.linePoint(sp.ax, sp.ay, sp.tx, sp.ty, lt);
+        ctx.save();
+        ctx.translate(lp.x, lp.y);
+        ctx.rotate(this._stemAngle + (leaf.side || 0.35) * (0.65 + leaf.droop));
+
+        const grad = ctx.createLinearGradient(-leafW, 0, leafW, 0);
+        grad.addColorStop(0, '#1e4a22');
+        grad.addColorStop(0.35, '#2d6230');
+        grad.addColorStop(0.65, '#3a7538');
+        grad.addColorStop(1, '#1e4a22');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(leafW * 0.85, -leafLen * 0.18, leafW * 0.55, -leafLen * 0.62, 0, -leafLen * leaf.len);
+        ctx.bezierCurveTo(-leafW * 0.45, -leafLen * 0.55, -leafW * 0.7, -leafLen * 0.12, 0, 0);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(20, 50, 22, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(leafW * 0.08, -leafLen * 0.45, 0, -leafLen * leaf.len);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    drawBud(ctx, bloom, sz, alpha) {
+      const bh = sz * lerp(0.48, 0.82, smoothstep(0, 0.5, bloom));
+      const bw = sz * lerp(0.20, 0.26, smoothstep(0, 0.5, bloom));
+      const pinkTip = smoothstep(0.15, 0.55, bloom);
+      ctx.globalAlpha = alpha;
+
+      const grad = ctx.createLinearGradient(0, bh * 0.3, 0, -bh);
+      grad.addColorStop(0, '#5a8a42');
+      grad.addColorStop(0.4, '#7aaa58');
+      grad.addColorStop(0.85, lerpColor('#8ec068', '#d06090', pinkTip));
+      grad.addColorStop(1, lerpColor('#9ed070', '#e878a8', pinkTip));
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, bh * 0.15);
+      ctx.bezierCurveTo(bw, bh * 0.05, bw * 0.85, -bh * 0.55, 0, -bh);
+      ctx.bezierCurveTo(-bw * 0.85, -bh * 0.55, -bw, bh * 0.05, 0, bh * 0.15);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(40, 70, 30, 0.35)';
+      ctx.lineWidth = 0.8;
+      for (let r = -2; r <= 2; r++) {
+        ctx.beginPath();
+        ctx.moveTo(r * bw * 0.22, bh * 0.1);
+        ctx.lineTo(r * bw * 0.12, -bh * 0.85);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    drawTepal(ctx, angle, open, sz, alpha) {
+      const spread = lerp(4, 58, open) * DEG;
+      const a = angle + spread;
+      const petalScale = lerp(0.38, 1.0, smoothstep(0, 0.55, open));
+      const L = sz * 1.08 * petalScale;
+      const W = sz * 0.46 * petalScale;
+      const curl = open * open;
+      const greenMix = 1 - smoothstep(0.06, 0.42, open);
+
+      ctx.save();
+      ctx.rotate(a);
+
+      const tipBack = curl * L * 0.48;
+      ctx.beginPath();
+      ctx.moveTo(0, 4);
+      ctx.bezierCurveTo(W * 0.32, -L * 0.04, W * 0.92, -L * 0.38, W * 0.12 + tipBack, -L * 0.86);
+      ctx.bezierCurveTo(W * 0.04 + tipBack * 1.15, -L * 0.96, -W * 0.04 + tipBack * 0.9, -L * 0.94, 0, -L * 0.88);
+      ctx.bezierCurveTo(W * 0.04 + tipBack * 0.9, -L * 0.94, -W * 0.04 + tipBack * 1.15, -L * 0.96, -W * 0.12 + tipBack, -L * 0.86);
+      ctx.bezierCurveTo(-W * 0.92, -L * 0.38, -W * 0.32, -L * 0.04, 0, 4);
+      ctx.closePath();
+
+      const rg = ctx.createRadialGradient(0, -L * 0.28, 0, 0, -L * 0.28, L * 0.95);
+      rg.addColorStop(0, lerpColor('#4a7a38', '#c4126a', 1 - greenMix * 0.85));
+      rg.addColorStop(0.22, lerpColor('#6a9a48', '#d4207a', 1 - greenMix * 0.75));
+      rg.addColorStop(0.45, lerpColor('#8aba68', '#e85898', 1 - greenMix * 0.55));
+      rg.addColorStop(0.68, lerpColor('#b0c890', '#f4a0c0', 1 - greenMix * 0.3));
+      rg.addColorStop(0.88, '#fce0ec');
+      rg.addColorStop(1, '#fff8fa');
+
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = rg;
+      ctx.fill();
+
+      ctx.globalAlpha = alpha * 0.35;
+      ctx.strokeStyle = '#b81868';
+      ctx.lineWidth = sz * 0.014;
+      ctx.beginPath();
+      ctx.moveTo(0, 4);
+      ctx.lineTo(0, -L * lerp(0.15, 0.62, open));
+      ctx.stroke();
+
+      ctx.globalAlpha = alpha * smoothstep(0.18, 0.55, open) * 0.9;
+      ctx.fillStyle = '#5c1428';
+      for (const sp of this.speckles) {
+        const px = sp.v * W * 0.55;
+        const py = -L * sp.u * lerp(0.08, 0.55, open);
+        if (py > -L * 0.06) continue;
+        ctx.beginPath();
+        ctx.ellipse(px, py, sp.r * sz * 2.2, sp.r * sz * 2.8, sp.v * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.globalAlpha = alpha * 0.18;
+      ctx.strokeStyle = '#d888a8';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, 2);
+      ctx.lineTo(0, -L * 0.8);
+      ctx.stroke();
+
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    }
+
+    drawStamens(ctx, open, sz) {
+      const sa = smoothstep(0.38, 0.72, open);
+      if (sa <= 0.005) return;
+      ctx.globalAlpha = sa;
+      const splay = lerp(0.12, 0.72, open);
+      const sLen = sz * 0.52;
+
+      for (let i = 0; i < 6; i++) {
+        const ang = (i * Math.PI * 2) / 6 + open * 0.2;
+        const fx = Math.sin(ang) * sLen * splay;
+        const fy = -Math.cos(ang) * sLen * splay - sz * 0.1;
+        ctx.strokeStyle = '#c8a878';
+        ctx.lineWidth = sz * 0.022;
+        ctx.beginPath();
+        ctx.moveTo(0, -sz * 0.05);
+        ctx.lineTo(fx, fy);
+        ctx.stroke();
+
+        ctx.fillStyle = '#c87820';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy - sz * 0.05, sz * 0.055, sz * 0.11, ang + 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(220, 180, 60, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(fx, fy - sz * 0.05, sz * 0.04, sz * 0.07, ang, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const pLen = sz * (0.78 + open * 0.22);
+      ctx.strokeStyle = '#6a9a50';
+      ctx.lineWidth = sz * 0.028;
+      ctx.beginPath();
+      ctx.moveTo(0, -sz * 0.05);
+      ctx.lineTo(0, -pLen);
+      ctx.stroke();
+      ctx.fillStyle = '#8ec060';
+      ctx.beginPath();
+      ctx.ellipse(0, -pLen - sz * 0.02, sz * 0.04, sz * 0.065, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    drawFlowerGlow(ctx, bloom, sz) {
+      const intensity = smoothstep(0.08, 0.82, bloom);
+      if (intensity < 0.01) return;
+
+      const gy = sz * 0.06;
+      const r = sz * 0.62;
+      const glow = ctx.createRadialGradient(0, gy, r * 0.02, 0, gy, r);
+      glow.addColorStop(0, `rgba(255, 255, 255, ${0.72 * intensity})`);
+      glow.addColorStop(0.35, `rgba(255, 255, 255, ${0.38 * intensity})`);
+      glow.addColorStop(0.65, `rgba(255, 252, 248, ${0.14 * intensity})`);
+      glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, gy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawFlower(ctx, x, y, bloom, t, w, h, bouquetCX) {
+      const sway = Math.sin(t * this.swaySpeed + this.swayPhase) * 0.45 * DEG;
+      const sz = h * 0.050 * this.layout.scale * FLOWER_HEAD_SCALE;
+      const L = this.layout;
+      const face = Math.atan2(x - bouquetCX, -(y - h * 0.22)) + L.faceOff + this.faceBias + sway;
+
+      const open = smoothstep(0, 1, bloom);
+      const budFade = 1 - smoothstep(0.22, 0.62, bloom);
+      const tepalFade = smoothstep(0.05, 0.38, bloom);
+      const tepalOpen = smoothstep(0.02, 0.95, bloom);
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(face);
+      ctx.scale(1, 1 - Math.abs(L.tilt) * 0.22);
+      ctx.rotate(L.tilt * 0.35);
+
+      this.drawFlowerGlow(ctx, bloom, sz);
+
+      if (budFade > 0.004) {
+        const budSz = sz * lerp(1.0, 0.42, smoothstep(0.12, 0.58, bloom));
+        this.drawBud(ctx, bloom, budSz, budFade);
+      }
+
+      if (tepalFade > 0.004) {
+        for (let i = 0; i < 6; i++) {
+          const back = i === 3 || i === 4;
+          this.drawTepal(ctx, (i * Math.PI * 2) / 6, tepalOpen, sz, tepalFade * (back ? 0.88 : 0.97));
+        }
+        this.drawStamens(ctx, tepalOpen, sz);
+      }
+
+      ctx.restore();
+      return sz;
+    }
+
+    draw(ctx, anchorX, anchorY, w, h, grow, bloom, t, swayRad, stemW, bouquetCX) {
+      const sp = this.stemPoint(anchorX, anchorY, w, h, grow, swayRad);
+      const flowerSize = h * 0.048 * this.layout.scale;
+      this.drawStem(ctx, sp, stemW);
+      this.drawLeaves(ctx, sp, flowerSize);
+      if (sp.g > 0.04) {
+        this.drawFlower(ctx, sp.x, sp.y, bloom, t, w, h, bouquetCX);
+      }
+      return sp;
+    }
+  }
+
+  // ─── Bouquet ───────────────────────────────────────────────────────────────
+  const Bouquet = (() => {
+    const lilies = [];
+    let swayAngle = 0;
+    let swayTarget = 0;
+    const particles = [];
+    const particlePool = [];
+    const drawOrder = [];
+
+    let particleRng = seededRandom(99);
+
+    function init() {
+      lilies.length = 0;
+      for (let i = 0; i < BOUQUET_FAN.length; i++) {
+        lilies.push(new Lily(i, seededRandom(1000 + i * 137), BOUQUET_FAN[i]));
+      }
+      for (let i = 0; i < 12; i++) {
+        particlePool.push({ x: 0, y: 0, life: 0, maxLife: 0, vx: 0, vy: 0 });
+      }
+    }
+
+    function spawnParticle(x, y, rng) {
+      if (particles.length >= 12) return;
+      const p = particlePool[particles.length];
+      p.x = x;
+      p.y = y;
+      p.life = 0;
+      p.maxLife = lerp(2.5, 4.5, rng());
+      p.vx = lerp(8, 18, rng());
+      p.vy = lerp(-25, -12, rng());
+      particles.push(p);
+    }
+
+    function drawParticles(ctx, dt, bloom, w, h, grow, swayRad) {
+      if (bloom < 0.7) return;
+      const anchorX = w * 0.68;
+      const anchorY = h;
+
+      if (particles.length < 12 && particleRng() < 0.02 * bloom) {
+        const li = Math.floor(particleRng() * lilies.length);
+        const lily = lilies[li];
+        const g = clamp(grow * 1.35 - li * (0.85 / lilies.length), 0, 1);
+        const sp = lily.stemPoint(anchorX, anchorY, w, h, g, swayRad);
+        spawnParticle(
+          sp.x + (particleRng() - 0.5) * 24,
+          sp.y + (particleRng() - 0.5) * 14,
+          particleRng
+        );
+      }
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.life += dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        const alpha = clamp(1 - p.life / p.maxLife, 0, 1) * 0.45;
+        if (alpha <= 0) {
+          const last = particles.length - 1;
+          if (i !== last) particles[i] = particles[last];
+          particles.pop();
+          continue;
+        }
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#f0c0d8';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function draw(ctx, state, t, w, h, dt) {
+      const anchorX = w * 0.68;
+      const anchorY = h;
+      const bouquetCX = w * 0.72;
+      const stemW = Math.max(2.5, h * 0.0038);
+
+      const SWAY_MAX = 0.9 * DEG;
+      const swayCenter = 0.68;
+      const handX = Tracking.getSwayTargetX();
+      const offset = clamp(handX - swayCenter, -0.06, 0.06) / 0.06;
+      swayTarget = offset * SWAY_MAX;
+      swayAngle += (swayTarget - swayAngle) * 0.025;
+
+      const { grow, bloom } = state;
+
+      drawOrder.length = 0;
+      for (let i = 0; i < lilies.length; i++) {
+        const g = clamp(grow * 1.35 - i * (0.85 / lilies.length), 0, 1);
+        const sp = lilies[i].stemPoint(anchorX, anchorY, w, h, g, swayAngle);
+        drawOrder.push({ i, g, depth: sp.y });
+      }
+      drawOrder.sort((a, b) => a.depth - b.depth);
+
+      ctx.save();
+      ctx.translate(anchorX, anchorY);
+      ctx.scale(BOUQUET_SCALE, BOUQUET_SCALE);
+      ctx.rotate(swayAngle);
+      ctx.translate(-anchorX, -anchorY);
+
+      for (const item of drawOrder) {
+        lilies[item.i].draw(ctx, anchorX, anchorY, w, h, item.g, bloom, t, swayAngle, stemW, bouquetCX);
+      }
+
+      ctx.restore();
+      drawParticles(ctx, dt, bloom, w, h, grow, swayAngle);
+    }
+
+    return { init, draw };
+  })();
+
+  // ─── HUD ───────────────────────────────────────────────────────────────────
+  const HUD = (() => {
+    let visible = true;
+
+    function toggle() { visible = !visible; }
+    function isVisible() { return visible; }
+
+    function draw(ctx, state, w, h) {
+      if (!visible) return;
+
+      ctx.save();
+      ctx.font = '12px monospace';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+      const mode = Tracking.getMode();
+      ctx.fillText(
+        `grow ${state.grow.toFixed(2)}   bloom ${state.bloom.toFixed(2)}   mode: ${mode}   bloom span ${Tracking.getBloomOpen().toFixed(2)}`,
+        16, 24
+      );
+      ctx.fillText(
+        `[m] mode  [r] reset  [h] swap  [d] hud  [ ] bloom span −/+`,
+        16, 40
+      );
+
+      for (const hand of state.hands) {
+        const tx = hand.thumb.x * w;
+        const ty = hand.thumb.y * h;
+        const ix = hand.index.x * w;
+        const iy = hand.index.y * h;
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.beginPath();
+        ctx.arc(tx, ty, 4, 0, Math.PI * 2);
+        ctx.arc(ix, iy, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        const mx = (tx + ix) * 0.5;
+        const my = (ty + iy) * 0.5 - 14;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+        ctx.fillText(`${hand.pinchBloom.toFixed(2)}`, mx - 14, my);
+      }
+      ctx.restore();
+    }
+
+    return { draw, toggle, isVisible };
+  })();
+
+  // ─── Main ──────────────────────────────────────────────────────────────────
+  (function main() {
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const overlay = document.getElementById('overlay');
+    const hint = document.getElementById('hint');
+
+    let dpr = 1;
+    let w = 0, h = 0;
+    let animStart = 0;
+    let lastFrame = 0;
+    let resetting = false;
+    let resetStart = 0;
+    let resetFromGrow = 0;
+    let resetFromBloom = 0;
+    const RESET_DURATION = 0.8;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth;
+      h = window.innerHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function drawVideo() {
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, -w, 0, w, h);
+      ctx.restore();
+
+      // Soft vignette behind bouquet so flowers read clearly
+      const vg = ctx.createRadialGradient(w * 0.70, h * 0.36, h * 0.05, w * 0.70, h * 0.36, h * 0.50);
+      vg.addColorStop(0, 'rgba(0, 0, 0, 0.30)');
+      vg.addColorStop(0.55, 'rgba(0, 0, 0, 0.12)');
+      vg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    function startReset() {
+      if (resetting) return;
+      resetting = true;
+      resetStart = performance.now();
+      resetFromGrow = Tracking.state.grow;
+      resetFromBloom = Tracking.state.bloom;
+      Tracking.resetTargets();
+    }
+
+    function updateReset(now) {
+      if (!resetting) return;
+      const t = clamp((now - resetStart) / (RESET_DURATION * 1000), 0, 1);
+      const eased = 1 - Math.pow(1 - t, 3);
+      Tracking.state.grow = lerp(resetFromGrow, 0, eased);
+      Tracking.state.bloom = lerp(resetFromBloom, 0, eased);
+      Tracking.state.targetGrow = 0;
+      Tracking.state.targetBloom = 0;
+      if (t >= 1) {
+        resetting = false;
+        Tracking.endReset();
+      }
+    }
+
+    function render(now) {
+      requestAnimationFrame(render);
+      const dt = Math.min((now - lastFrame) / 1000, 0.05);
+      lastFrame = now;
+      if (!animStart) animStart = now;
+      const t = (now - animStart) / 1000;
+
+      if (!resetting) Tracking.update();
+      else updateReset(now);
+
+      drawVideo();
+      Bouquet.draw(ctx, Tracking.state, t, w, h, dt);
+      HUD.draw(ctx, Tracking.state, w, h);
+
+      const noHands = now - Tracking.state.lastHandTime > 2000;
+      const hasStarted = Tracking.state.lastHandTime > 0;
+      hint.classList.toggle('visible', hasStarted && noHands && Tracking.isReady());
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'm') Tracking.toggleMode();
+      else if (e.key === 'r') startReset();
+      else if (e.key === 'h') Tracking.toggleSwap();
+      else if (e.key === 'd') HUD.toggle();
+      else if (e.key === '[') Tracking.adjustBloomRange(-0.05);
+      else if (e.key === ']') Tracking.adjustBloomRange(0.05);
+    });
+
+    window.addEventListener('resize', resize);
+    resize();
+    Bouquet.init();
+
+    async function initCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+        video.srcObject = stream;
+        await video.play();
+        return true;
+      } catch {
+        overlay.textContent = 'Camera access is needed — please allow the webcam and reload.';
+        overlay.classList.remove('hidden');
+        return false;
+      }
+    }
+
+    async function initTracking() {
+      const hands = new Hands({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+      });
+      hands.setOptions({
+        maxNumHands: 2,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.7,
+        minTrackingConfidence: 0.6,
+      });
+      hands.onResults(Tracking.onResults);
+
+      const camera = new Camera(video, {
+        onFrame: async () => { await hands.send({ image: video }); },
+        width: 1280,
+        height: 720,
+      });
+
+      await camera.start();
+
+      const checkReady = setInterval(() => {
+        if (Tracking.isReady()) {
+          clearInterval(checkReady);
+          overlay.classList.add('hidden');
+        }
+      }, 100);
+
+      setTimeout(() => {
+        overlay.classList.add('hidden');
+        clearInterval(checkReady);
+      }, 8000);
+    }
+
+    (async () => {
+      const cam = await initCamera();
+      if (!cam) return;
+      requestAnimationFrame(render);
+      try {
+        await initTracking();
+      } catch (err) {
+        overlay.textContent = 'Failed to load hand tracking — check your connection and reload.';
+        overlay.classList.remove('hidden');
+        console.error(err);
+      }
+    })();
+  })();
+  </script>
+</body>
+</html>
