@@ -43,6 +43,9 @@ export class Lily {
             sz,
             alpha: ph.petalFade,
             spread,
+            // A gentle curl; the full curl folds the tip outline over itself
+            // and leaves thin stray slivers past the petal edges
+            curl: ph.petalOpen * 0.35,
             depth: back ? 'back' : 'front',
             gradient: {
               type: 'radial',

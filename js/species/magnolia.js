@@ -1,93 +1,106 @@
-import { lerp, smoothstep } from '../utils.js';
+import { lerp, lerpColor, smoothstep } from '../utils.js';
 import { FlowerBase } from '../flower-base.js';
 
-const BLOOM_CFG = { bud: [0, 0.10, 0.30], petal: [0.08, 0.45], open: [0.05, 0.95], organ: [0.35, 0.70] };
+// [outside base colour, tip colour]
+const PALETTES = [
+  ['#a63a72', '#fff6f4'],
+  ['#d9a3b8', '#fffdf8'],
+  ['#7e1f58', '#f6d6e6'],
+];
 
+// A saucer magnolia from the side: a cup of thick, spoon-shaped tepals,
+// rosy outside and white inside, opening wider as it blooms
 export class Magnolia {
   constructor(index, rng, layout) {
-    this.headScale = 1.35;
+    this.headScale = 1.2;
     this.speciesId = 'magnolia';
-    FlowerBase.init(this, index, rng, layout);
-    this.tepalCount = 6 + Math.floor(rng() * 3);
-    this.fuzz = [];
-    for (let i = 0; i < 35; i++) {
-      this.fuzz.push({
-        ang: rng() * Math.PI * 2,
-        len: lerp(0.04, 0.12, rng()),
-        dist: lerp(0.15, 0.35, rng()),
-      });
-    }
+    FlowerBase.init(this, index, rng, layout, 3, 4);
+    [this.base, this.tip] = PALETTES[Math.floor(rng() * PALETTES.length)];
   }
 
   stemPoint(a, b, w, h, g, s) { return FlowerBase.stemPoint(this, a, b, w, h, g, s); }
-  drawStem(ctx, sp, stemW) { FlowerBase.drawStem(ctx, sp, stemW); }
+  drawStem(ctx, sp, stemW) {
+    // Woody brown stems, unlike the green ones
+    FlowerBase.drawStem(ctx, sp, stemW * 1.1, [[0, '#4a3426'], [0.5, '#6a4a36'], [1, '#5a3e2c']]);
+  }
+  drawLeavesCustom(ctx, sp, flowerSize) { FlowerBase.drawBroadLeaves(ctx, sp, flowerSize * 0.8, this); }
 
-  drawFuzzyBud(ctx, sz, alpha) {
-    if (alpha <= 0.01) return;
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = '#8a6848';
+  tepal(ctx, angle, L, W, inside) {
+    ctx.save();
+    ctx.rotate(angle);
+    const path = FlowerBase.petalPath(L, W, { spoon: 0.6, waist: 0.8 });
+    const colors = inside
+      ? [lerpColor(this.base, '#ffffff', 0.45), lerpColor(this.tip, this.base, 0.08), this.tip]
+      : [lerpColor(this.base, '#2a0818', 0.1), lerpColor(this.base, this.tip, 0.3), this.tip];
+    FlowerBase.fillPetal(ctx, path, L, colors, { edge: this.base, edgeAlpha: 0.35 });
+    // Waxy sheen down the middle
+    ctx.globalAlpha = 0.18;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = W * 0.16;
     ctx.beginPath();
-    ctx.ellipse(0, 0, sz * 0.22, sz * 0.38, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(120, 90, 60, 0.5)';
-    ctx.lineWidth = 0.5;
-    for (const f of this.fuzz) {
-      const fx = Math.cos(f.ang) * f.dist * sz;
-      const fy = Math.sin(f.ang) * f.dist * sz;
-      ctx.beginPath();
-      ctx.moveTo(fx, fy);
-      ctx.lineTo(fx + Math.cos(f.ang) * f.len * sz, fy + Math.sin(f.ang) * f.len * sz);
-      ctx.stroke();
-    }
+    ctx.moveTo(0, -L * 0.25);
+    ctx.quadraticCurveTo(W * 0.1, -L * 0.55, 0, -L * 0.82);
+    ctx.stroke();
     ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
-  drawFlower(ctx, x, y, bloom, t, w, h, bouquetCX) {
-    return FlowerBase.drawFlowerFrame(ctx, this, x, y, bloom, t, w, h, bouquetCX, (ctx, bloom, sz) => {
-      const ph = FlowerBase.bloomPhases(bloom, BLOOM_CFG);
-      const open = ph.petalOpen;
-      FlowerBase.drawFlowerGlow(ctx, bloom, sz, [255, 240, 230]);
+  drawHead(ctx, sz, bloom) {
+    const open = smoothstep(0.15, 0.95, bloom);
+    const H = sz * lerp(0.85, 1.05, open);
+    const W = sz * lerp(0.22, 0.27, open);
 
-      if (ph.budFade > 0.01) this.drawFuzzyBud(ctx, sz, ph.budFade);
+    // Inside tepals at the back (white faces)
+    const back = lerp(0.06, 0.62, open);
+    for (const k of [-1, -0.4, 0.4, 1]) this.tepal(ctx, back * k, H * 0.95, W, open > 0.25);
 
-      if (ph.organFade > 0.01) {
-        FlowerBase.drawCone(ctx, ph.organFade, sz, ph.organFade * 0.9, {
-          height: 0.5, width: 0.12, baseColor: '#e08090', tipColor: '#f8c0c8',
-          carpels: 50, carpelColor: '#d06070',
-        });
+    // Central cone of stamens and the green pistil
+    if (open > 0.4) {
+      const s = smoothstep(0.4, 0.8, open);
+      ctx.globalAlpha = s;
+      ctx.fillStyle = '#c04a6a';
+      ctx.beginPath();
+      ctx.ellipse(0, -sz * 0.18, sz * 0.13, sz * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7aa050';
+      ctx.beginPath();
+      ctx.ellipse(0, -sz * 0.34, sz * 0.06, sz * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Outside tepals at the front
+    const front = lerp(0.1, 1.05, open);
+    for (const k of [-1, 1, -0.45, 0.45]) this.tepal(ctx, front * k, H * (Math.abs(k) < 1 ? 0.97 : 1), W, false);
+    this.tepal(ctx, 0, H * lerp(1, 0.82, open), W * 1.05, false);
+
+    // Furry bud casing that splits and drops away
+    const fur = 1 - smoothstep(0.12, 0.22, bloom);
+    if (fur > 0.01) {
+      ctx.globalAlpha = fur;
+      for (const s of [-1, 1]) {
+        ctx.save();
+        ctx.rotate(s * lerp(0.02, 0.6, smoothstep(0.08, 0.22, bloom)));
+        const g = ctx.createLinearGradient(0, 0, 0, -H);
+        g.addColorStop(0, '#5a6a3a');
+        g.addColorStop(1, '#a89a70');
+        ctx.fillStyle = g;
+        ctx.fill(FlowerBase.petalPath(H * 1.02, W * 0.62, { tip: 'point', waist: 1.1 }));
+        ctx.restore();
       }
+      ctx.globalAlpha = 1;
+    }
 
-      const backCount = Math.floor(this.tepalCount / 2);
-      for (let pass = 0; pass < 2; pass++) {
-        for (let i = 0; i < this.tepalCount; i++) {
-          const isBack = i < backCount;
-          if ((pass === 0 && !isBack) || (pass === 1 && isBack)) continue;
-          const stagger = (i % 2) * 0.1;
-          const tepalOpen = smoothstep(0.08 + stagger, 0.55 + stagger, bloom);
-          if (tepalOpen <= 0.01) continue;
-          const ang = (i * Math.PI * 2) / this.tepalCount;
-          const spread = lerp(0.08, 0.65, open);
-          const L = sz * lerp(0.45, 1.1, tepalOpen);
-          const W = sz * 0.55;
-          FlowerBase.drawPetal(ctx, {
-            angle: ang + spread,
-            open: tepalOpen,
-            sz,
-            alpha: ph.petalFade * tepalOpen,
-            length: L,
-            width: W,
-            curl: tepalOpen * 0.15,
-            depth: isBack ? 'back' : 'front',
-            gradient: {
-              type: 'radial',
-              cy: L * 0.05,
-              r: L,
-              stops: [[0, '#d08090'], [0.3, '#f0a0b0'], [0.6, '#fff8f0'], [1, '#fffef8']],
-            },
-          });
-        }
-      }
-    });
+    // Small green base
+    ctx.fillStyle = '#4f6a34';
+    ctx.beginPath();
+    ctx.ellipse(0, sz * 0.03, sz * 0.12, sz * 0.08, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawFlower(ctx, x, y, bloom, t, w, h) {
+    return FlowerBase.drawAlongStem(ctx, this, x, y, t, h, (ctx, sz) => this.drawHead(ctx, sz, bloom));
   }
 
   draw(ctx, a, b, w, h, g, bl, t, s, sw, cx) {

@@ -13,10 +13,13 @@ export const FlowerBase = {
     const openEnd = c.open?.[1] ?? 0.95;
     const organStart = c.organ?.[0] ?? 0.38;
     const organEnd = c.organ?.[1] ?? 0.72;
+    // Quick handover: the bud is gone by the time the petals are fully
+    // there, instead of both showing half-transparent on top of each other
+    const hand = petalStart + (petalEnd - petalStart) * 0.35;
     return {
-      budFade: 1 - smoothstep(budPeak, budEnd, bloom),
+      budFade: Math.min(1 - smoothstep(budPeak, budEnd, bloom), 1 - smoothstep(hand - 0.02, hand + 0.06, bloom)),
       budGrow: smoothstep(budStart, budPeak, bloom),
-      petalFade: smoothstep(petalStart, petalEnd, bloom),
+      petalFade: smoothstep(hand - 0.06, hand + 0.02, bloom),
       petalOpen: smoothstep(openStart, openEnd, bloom),
       organFade: smoothstep(organStart, organEnd, bloom),
     };
@@ -221,11 +224,17 @@ export const FlowerBase = {
       }
     }
 
-    ctx.globalAlpha = alpha * depthMul;
+    ctx.globalAlpha = alpha;
     ctx.fill();
+    if (depthMul < 0.95) {
+      // Back petals are shaded darker rather than made see-through
+      ctx.globalAlpha = alpha * (1 - depthMul);
+      ctx.fillStyle = '#000';
+      ctx.fill();
+    }
 
     if (vein) {
-      ctx.globalAlpha = alpha * depthMul * (vein.alpha ?? 0.35);
+      ctx.globalAlpha = alpha * (vein.alpha ?? 0.35);
       ctx.strokeStyle = vein.color ?? '#b81868';
       ctx.lineWidth = vein.width ?? sz * 0.014;
       ctx.beginPath();
@@ -233,7 +242,7 @@ export const FlowerBase = {
       ctx.lineTo(0, -L * lerp(vein.start ?? 0.15, vein.end ?? 0.62, open));
       ctx.stroke();
       if (vein.secondary) {
-        ctx.globalAlpha = alpha * depthMul * 0.18;
+        ctx.globalAlpha = alpha * 0.18;
         ctx.strokeStyle = vein.secondary;
         ctx.lineWidth = 0.5;
         ctx.beginPath();
@@ -244,7 +253,7 @@ export const FlowerBase = {
     }
 
     if (speckles?.length) {
-      ctx.globalAlpha = alpha * depthMul * smoothstep(0.18, 0.55, open) * 0.9;
+      ctx.globalAlpha = alpha * smoothstep(0.18, 0.55, open) * 0.9;
       ctx.fillStyle = speckles.color ?? '#5c1428';
       for (const sp of speckles.items) {
         const px = sp.v * W * 0.55;
@@ -257,7 +266,7 @@ export const FlowerBase = {
     }
 
     if (edgeStroke) {
-      ctx.globalAlpha = alpha * depthMul * (edgeStroke.alpha ?? 0.25);
+      ctx.globalAlpha = alpha * (edgeStroke.alpha ?? 0.25);
       ctx.strokeStyle = edgeStroke.color;
       ctx.lineWidth = edgeStroke.width ?? 0.6;
       ctx.stroke();
@@ -352,6 +361,87 @@ export const FlowerBase = {
     ctx.globalAlpha = 1;
   },
 
+  // Petal outline pointing up (−y) from the centre. tip: 'round' (optionally
+  // ruffled with several bumps), 'notch' (cherry) or 'point'.
+  petalPath(L, W, { tip = 'round', bumps = 1, ruffle = 0, seed = 0, waist = 0.9, spoon = 0 } = {}) {
+    const p = new Path2D();
+    p.moveTo(0, 0);
+    if (tip === 'point') {
+      p.bezierCurveTo(W * waist, -L * 0.15, W * 0.95, -L * 0.62, 0, -L);
+      p.bezierCurveTo(-W * 0.95, -L * 0.62, -W * waist, -L * 0.15, 0, 0);
+      return p;
+    }
+    // spoon > 0 narrows the base so the petal widens towards the tip
+    const bw = W * waist * (1 - spoon * 0.7);
+    const sx = W * 0.62;
+    const ty = -L * 0.88;
+    p.bezierCurveTo(bw, -L * 0.08, W * 1.04, -L * (0.6 + spoon * 0.12), sx, ty);
+    if (tip === 'notch') {
+      p.quadraticCurveTo(W * 0.4, -L * 1.03, W * 0.1, -L * 0.98);
+      p.lineTo(0, -L * 0.9);
+      p.lineTo(-W * 0.1, -L * 0.98);
+      p.quadraticCurveTo(-W * 0.4, -L * 1.03, -sx, ty);
+    } else {
+      const dome = (x) => ty - L * 0.12 * (1 - (x / sx) ** 2);
+      const n = Math.max(1, bumps);
+      for (let k = 0; k < n; k++) {
+        const x0 = sx - (2 * sx * k) / n;
+        const x1 = sx - (2 * sx * (k + 1)) / n;
+        const mid = (x0 + x1) / 2;
+        const wob = n > 1 ? ruffle * (0.6 + 0.4 * Math.sin(seed * 3.1 + k * 2.3)) : 0;
+        p.quadraticCurveTo(mid, dome(mid) - L * (n > 1 ? 0.07 + 0.07 * wob : 0.12), x1, dome(x1));
+      }
+    }
+    p.bezierCurveTo(-W * 1.04, -L * (0.6 + spoon * 0.12), -bw, -L * 0.08, 0, 0);
+    return p;
+  },
+
+  // Fill a petal path with a base→tip gradient and an optional fine outline
+  fillPetal(ctx, path, L, [base, mid, tip], { edge = null, edgeAlpha = 0.3, edgeWidth = 0.7 } = {}) {
+    const g = ctx.createLinearGradient(0, 0, 0, -L);
+    g.addColorStop(0, base);
+    g.addColorStop(0.55, mid);
+    g.addColorStop(1, tip);
+    ctx.fillStyle = g;
+    ctx.fill(path);
+    if (edge) {
+      const a = ctx.globalAlpha;
+      ctx.globalAlpha = a * edgeAlpha;
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = edgeWidth;
+      ctx.stroke(path);
+      ctx.globalAlpha = a;
+    }
+  },
+
+  // Fine lines from the base towards the tip, for veining
+  petalVeins(ctx, L, W, color, alpha, count = 5, reach = 0.75) {
+    const a = ctx.globalAlpha;
+    ctx.globalAlpha = a * alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(0.5, W * 0.03);
+    ctx.beginPath();
+    for (let i = 0; i < count; i++) {
+      const u = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
+      ctx.moveTo(u * W * 0.08, -L * 0.06);
+      ctx.quadraticCurveTo(u * W * 0.45, -L * 0.4, u * W * 0.5, -L * reach);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = a;
+  },
+
+  // For side-on and two-sided flowers (tulip, iris, orchid, magnolia):
+  // point the head along its stem instead of facing out from the bouquet
+  drawAlongStem(ctx, f, x, y, t, h, drawFn) {
+    const sz = this.headSize(f, h);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate((f._stemAngle || 0) + Math.sin(t * f.swaySpeed + f.swayPhase) * 0.04);
+    drawFn(ctx, sz);
+    ctx.restore();
+    return sz;
+  },
+
   drawFlowerGlow(ctx, bloom, sz, rgb = [255, 255, 255]) {
     const intensity = smoothstep(0.08, 0.82, bloom);
     if (intensity < 0.01) return;
@@ -359,9 +449,9 @@ export const FlowerBase = {
     const r = sz * 0.62;
     const [cr, cg, cb] = rgb;
     const glow = ctx.createRadialGradient(0, gy, r * 0.02, 0, gy, r);
-    glow.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, ${0.72 * intensity})`);
-    glow.addColorStop(0.35, `rgba(${cr}, ${cg}, ${cb}, ${0.38 * intensity})`);
-    glow.addColorStop(0.65, `rgba(255, 252, 248, ${0.14 * intensity})`);
+    glow.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, ${0.4 * intensity})`);
+    glow.addColorStop(0.35, `rgba(${cr}, ${cg}, ${cb}, ${0.2 * intensity})`);
+    glow.addColorStop(0.65, `rgba(255, 252, 248, ${0.06 * intensity})`);
     glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
