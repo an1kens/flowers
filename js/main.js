@@ -3,6 +3,7 @@ import { Tracking } from './tracking.js';
 import { Bouquet } from './bouquet.js';
 import { Picker } from './picker.js';
 import { HUD } from './hud.js';
+import { Controls } from './controls.js';
 import { createHandTracker } from './hands.js';
 
 const video = document.getElementById('video');
@@ -34,7 +35,12 @@ let cameraOn = false;
 // The bouquet plays itself until someone interacts, so visitors see what it does
 let userInteracted = false;
 let statusAction = null;
-const finePointer = window.matchMedia('(pointer: fine)').matches;
+const compact = window.matchMedia('(max-width: 640px), (max-height: 520px)');
+
+let sideRight = 0;
+function measureSide() {
+  sideRight = document.getElementById('side').getBoundingClientRect().right + 16;
+}
 
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -44,6 +50,7 @@ function resize() {
   canvas.height = h * dpr;
   canvas.style.width = w + 'px';
   canvas.style.height = h + 'px';
+  measureSide();
 }
 
 function drawBackdrop() {
@@ -124,18 +131,20 @@ function setStatus({ text, progress = null, action = null, actionLabel = '', hid
   statusBtn.textContent = actionLabel;
 }
 
-function updateHint(now) {
-  let text = '';
-  if (inputMode === 'pointer') {
-    text = finePointer
-      ? 'drag up to grow · drag right to bloom · Tab to change flower'
-      : 'drag up to grow · drag right to bloom';
-  } else if (inputMode === 'camera' && trackerState === 'ready') {
-    const noHands = now - Tracking.state.lastHandTime > 2000;
-    if (noHands) text = 'left hand: spread thumb & finger to grow · right hand: spread to bloom';
+// One how-to line for the current input; shown in the Controls panel, and
+// above the bottom bar on small screens
+function howtoText() {
+  if (inputMode === 'camera') {
+    const [grow, bloom] = Tracking.isSwapped() ? ['Right', 'Left'] : ['Left', 'Right'];
+    return `${grow} hand: spread thumb and finger to grow. ${bloom} hand: spread them to bloom.`;
   }
-  if (hint.textContent !== text && text) hint.textContent = text;
-  hint.classList.toggle('visible', !!text);
+  return 'Drag up to grow the bouquet, drag right to make it bloom.';
+}
+
+function updateHint() {
+  const text = howtoText();
+  if (hint.textContent !== text) hint.textContent = text;
+  Controls.update(Tracking.state, text);
 }
 
 function render(now) {
@@ -167,18 +176,33 @@ function render(now) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalAlpha = 1;
   drawBackdrop();
-  // The bouquet is laid out for a wide screen (it sits right of centre to
-  // leave room for you in the camera). On tall screens, lay it out on a
-  // wider virtual canvas and centre it so it isn't squeezed or cut off.
-  const vw = Math.max(w, Math.min(w * 2.3, h * 1.6));
-  const k = clamp((vw - w) / (w * 1.3), 0, 1);
+  // Lay the bouquet out in the space the panels leave free: right of the
+  // left column on bigger screens, above the bottom bar on small ones.
+  // It sits right of centre to leave room for you in the camera; on tall
+  // screens it's laid out on a wider virtual canvas and centred instead,
+  // so it isn't squeezed or cut off.
+  const left = compact.matches ? 0 : sideRight;
+  const inset = compact.matches ? 104 : 0;
+  const layout = (width) => {
+    const vw = Math.max(width, Math.min(width * 2.3, h * 1.6));
+    const k = clamp((vw - width) / (width * 1.3), 0, 1);
+    return { vw, tx: (width / 2 - 0.69 * vw) * k };
+  };
+  // Use the whole width when the bouquet's left edge (outermost heads,
+  // plus room for petals and arching stems) stays clear of the column;
+  // otherwise fit it into the space beside the column
+  let { vw, tx } = layout(w);
+  if (tx + 0.525 * vw - h * 0.12 < left) {
+    ({ vw, tx } = layout(w - left));
+    tx += left;
+  }
   ctx.save();
-  ctx.translate((w / 2 - 0.69 * vw) * k, 0);
-  Bouquet.draw(ctx, Tracking.state, t, vw, h, dt);
+  ctx.translate(tx, 0);
+  Bouquet.draw(ctx, Tracking.state, t, vw, h - inset, dt);
   ctx.restore();
   HUD.draw(ctx, Tracking.state, w, h);
 
-  updateHint(now);
+  updateHint();
   Picker.setFaded(Tracking.state.hands.length > 0);
 }
 
@@ -210,10 +234,10 @@ canvas.addEventListener('wheel', (e) => {
 
 window.addEventListener('keydown', (e) => {
   const step = 0.1;
-  if (e.key === 'm') Tracking.toggleMode();
+  if (e.key === 'm') { Tracking.toggleMode(); Controls.sync(); }
   else if (e.key === 'r') startReset();
-  else if (e.key === 'h') Tracking.toggleSwap();
-  else if (e.key === 'd') HUD.toggle();
+  else if (e.key === 'h') { Tracking.toggleSwap(); Controls.sync(); }
+  else if (e.key === 'd') { HUD.toggle(); Controls.toggle(); }
   else if (e.key === '[') Tracking.adjustBloomRange(-0.05);
   else if (e.key === ']') Tracking.adjustBloomRange(0.05);
   else if (e.key === 'Tab') { e.preventDefault(); Picker.cycleMode(); }
@@ -235,6 +259,7 @@ window.addEventListener('resize', resize);
 resize();
 Bouquet.init();
 Picker.init();
+Controls.init(() => startReset());
 requestAnimationFrame(render);
 
 function usePointer(reason) {

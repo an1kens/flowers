@@ -89,6 +89,7 @@ export const Tracking = (() => {
   function toggleMode() { mode = mode === 'DIRECT' ? 'LATCH' : 'DIRECT'; }
   function toggleSwap() { swapHands = !swapHands; }
   function getMode() { return mode; }
+  function isSwapped() { return swapHands; }
   function isReady() { return handsReady; }
 
   function resetTargets() {
@@ -115,7 +116,7 @@ export const Tracking = (() => {
 
   return {
     state, onResults, update, setMode, toggleMode, toggleSwap,
-    getMode, isReady, resetTargets, endReset, isResetting, getSwayTargetX,
+    getMode, isSwapped, isReady, resetTargets, endReset, isResetting, getSwayTargetX,
     adjustBloomRange, getBloomOpen,
   };
 })();

@@ -32,55 +32,109 @@
     }
     #status .status-btn[hidden] { display: none; }
     #status:not(:has(.status-btn:not([hidden]))) { padding-right: 1rem; }
-    #hint {
-      position: fixed; bottom: 2rem; left: 50%; transform: translateX(-50%);
-      color: rgba(255, 255, 255, 0.6); font-family: Georgia, serif; font-size: 0.85rem;
-      text-align: center; width: max-content; max-width: calc(100vw - 2rem);
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
-      pointer-events: none; z-index: 5; opacity: 0; transition: opacity 0.6s;
+    /* Left column: flower picker and controls, stacked so they never overlap */
+    #side {
+      position: fixed; top: 1.25rem; left: 1.25rem; z-index: 8; width: 15rem;
+      display: flex; flex-direction: column; gap: 0.75rem;
+      max-height: calc(100vh - 2.5rem); overflow-y: auto; scrollbar-width: thin;
+      transition: opacity 0.5s;
     }
-    #hint.visible { opacity: 1; }
-    #picker {
-      position: fixed; top: 1.25rem; left: 1.25rem; z-index: 8;
-      background: rgba(12, 10, 14, 0.72); border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 6px; padding: 0.65rem 0.75rem; min-width: 11.5rem;
+    #side.faded { opacity: 0.72; }
+    .panel {
+      background: rgba(12, 10, 14, 0.74); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px; padding: 0.65rem 0.75rem;
       font-family: Georgia, serif; font-size: 0.82rem; color: rgba(240, 232, 236, 0.88);
-      backdrop-filter: blur(8px); transition: opacity 0.5s;
-      pointer-events: auto; user-select: none;
+      backdrop-filter: blur(8px); user-select: none;
     }
-    #picker.faded { opacity: 0.72; }
-    #picker .picker-title {
-      font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase;
+    .panel-title {
+      display: flex; justify-content: space-between; align-items: baseline; width: 100%;
+      font: inherit; font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase;
       color: rgba(240, 232, 236, 0.45); margin-bottom: 0.45rem;
+      background: none; border: 0; padding: 0; cursor: default; text-align: left;
     }
+    .panel-title .panel-current { display: none; }
+
+    #picker .picker-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 0.4rem; }
     #picker .picker-item {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0.22rem 0.15rem; cursor: pointer; border-radius: 3px;
+      display: flex; align-items: center; justify-content: space-between; gap: 0.3rem;
+      padding: 0.22rem 0.3rem; cursor: pointer; border-radius: 4px; white-space: nowrap;
       transition: background 0.15s, color 0.15s;
     }
     #picker .picker-item:hover { background: rgba(255, 255, 255, 0.06); }
-    #picker .picker-item.active { color: #fff; }
+    #picker .picker-item.active { color: #fff; background: rgba(255, 200, 220, 0.12); }
     #picker .picker-item .dot {
-      width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
-      flex-shrink: 0; margin-left: 0.5rem;
+      width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35); flex-shrink: 0;
     }
     #picker .picker-item.active .dot { background: rgba(255, 200, 220, 0.85); border-color: transparent; }
-    #picker .picker-title { cursor: default; display: flex; justify-content: space-between; }
-    #picker .picker-title .picker-current { display: none; }
-    @media (max-width: 640px), (max-height: 520px) {
-      #picker { top: auto; bottom: 4.2rem; left: 0.75rem; min-width: 9.5rem; }
-      #picker .picker-title { cursor: pointer; margin-bottom: 0; color: rgba(240, 232, 236, 0.9);
-        font-size: 0.8rem; letter-spacing: 0; text-transform: none; }
-      #picker .picker-title .picker-label { display: none; }
-      #picker .picker-title .picker-current { display: inline; }
-      #picker .picker-title::after { content: '▴'; margin-left: 0.5rem; opacity: 0.6; }
-      #picker:not(.open) .picker-item, #picker:not(.open) .picker-divider { display: none; }
-      #picker.open .picker-title { margin-bottom: 0.4rem; }
-      #picker.open .picker-title::after { content: '▾'; }
-      #hint { bottom: 1.2rem; }
+    #picker .picker-item.garden { grid-column: 1 / -1; margin-top: 0.3rem;
+      border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 4px 4px; padding-top: 0.4rem; }
+
+    #controls .howto { line-height: 1.45; color: rgba(240, 232, 236, 0.8); margin-bottom: 0.6rem; }
+    #controls .meter { display: grid; grid-template-columns: 3.2rem 1fr 2.4rem; align-items: center;
+      gap: 0.5rem; font-size: 0.75rem; margin-bottom: 0.3rem; color: rgba(240, 232, 236, 0.7); }
+    #controls .meter-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+    #controls .meter-bar span { display: block; height: 100%; width: 0; background: rgba(255, 200, 220, 0.85); }
+    #controls .meter-value { text-align: right; font-variant-numeric: tabular-nums; }
+    #controls .actions { display: flex; flex-direction: column; gap: 0.35rem; margin: 0.6rem 0; }
+    #controls .actions button {
+      display: flex; justify-content: space-between; align-items: center; font: inherit; font-size: 0.8rem;
+      color: rgba(240, 232, 236, 0.92); background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; padding: 0.35rem 0.55rem; cursor: pointer;
     }
-    #picker .picker-divider {
-      height: 1px; background: rgba(255, 255, 255, 0.1); margin: 0.35rem 0;
+    #controls .actions button:hover { background: rgba(255, 255, 255, 0.1); }
+    #controls .actions button[aria-pressed="true"] { background: rgba(255, 200, 220, 0.18); border-color: rgba(255, 200, 220, 0.45); }
+    #controls .actions .state { font-size: 0.72rem; color: rgba(240, 232, 236, 0.55); margin-left: auto; margin-right: 0.5rem; }
+    kbd {
+      font-family: ui-monospace, Menlo, monospace; font-size: 0.68rem; color: rgba(240, 232, 236, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.22); border-bottom-width: 2px; border-radius: 4px;
+      padding: 0 0.3rem; min-width: 1.2rem; text-align: center; display: inline-block; line-height: 1.35;
+    }
+    #controls .keys { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 0.6rem;
+      align-items: center; font-size: 0.76rem; color: rgba(240, 232, 236, 0.72);
+      border-top: 1px solid rgba(255, 255, 255, 0.1); padding-top: 0.55rem; }
+    #controls .keys dt { display: flex; gap: 0.2rem; }
+    #controls.hidden { display: none; }
+    @media (pointer: coarse) { #controls .keys, #controls .actions kbd { display: none; } }
+
+    /* Short desktop windows: shortcuts in two columns so they all stay visible */
+    @media (min-width: 641px) and (max-height: 760px) {
+      #side { width: 17rem; gap: 0.6rem; }
+      .panel { padding: 0.55rem 0.7rem; }
+      #picker .picker-item { padding: 0.16rem 0.3rem; }
+      #controls .howto { margin-bottom: 0.45rem; }
+      #controls .actions { margin: 0.45rem 0; gap: 0.3rem; }
+      #controls .actions button { padding: 0.25rem 0.55rem; }
+      #controls .keys { grid-template-columns: auto 1fr auto 1fr; gap: 0.3rem 0.45rem; font-size: 0.72rem; }
+    }
+
+    /* Shown only on small screens, above the bottom bar */
+    #hint { display: none; }
+
+    /* Between phone and desktop widths, keep the status pill clear of the left column */
+    @media (min-width: 641px) and (max-width: 980px) {
+      #status { left: auto; right: 1.25rem; transform: none; max-width: calc(100vw - 19rem); }
+    }
+
+    /* Small screens: both panels become chips in a bottom bar and open upwards */
+    @media (max-width: 640px), (max-height: 520px) {
+      #side { top: auto; bottom: 0.75rem; left: 0.75rem; right: 0.75rem; width: auto;
+        flex-direction: row; align-items: flex-end; max-height: none; overflow: visible; gap: 0.5rem; }
+      .panel { flex: 1; min-width: 0; max-height: 62vh; overflow-y: auto;
+        display: flex; flex-direction: column; padding: 0.5rem 0.7rem; }
+      .panel-title { order: 2; }
+      .panel-title { cursor: pointer; margin: 0; font-size: 0.8rem; letter-spacing: 0;
+        text-transform: none; color: rgba(240, 232, 236, 0.92); }
+      .panel-title .panel-label { color: rgba(240, 232, 236, 0.5); }
+      .panel-title .panel-current { display: inline; margin-left: auto; margin-right: 0.4rem; }
+      .panel-title::after { content: '▴'; opacity: 0.6; }
+      .panel.open .panel-title { margin-top: 0.45rem; }
+      .panel.open .panel-title::after { content: '▾'; }
+      #side .panel:not(.open) > :not(.panel-title) { display: none; }
+      #picker .picker-list { grid-template-columns: 1fr; }
+      #controls .howto { display: none; }
+      #hint { display: block; position: fixed; left: 0.75rem; right: 0.75rem; bottom: 3.6rem;
+        text-align: center; font-family: Georgia, serif; font-size: 0.8rem; color: rgba(255, 255, 255, 0.65);
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7); pointer-events: none; z-index: 5; }
     }
   </style>
 </head>
@@ -94,35 +148,40 @@
     </div>
     <button class="status-btn" type="button" hidden></button>
   </div>
-  <div id="picker"></div>
+  <aside id="side">
+    <section id="picker" class="panel" aria-label="Choose flower"></section>
+    <section id="controls" class="panel" aria-label="Controls"></section>
+  </aside>
   <div id="hint"></div>
 
   <script type="importmap">
 {
   "imports": {
-    "./js/bouquet.js": "./js/bouquet.js?v=202612090146",
-    "./js/constants.js": "./js/constants.js?v=202612090146",
-    "./js/flower-base.js": "./js/flower-base.js?v=202612090146",
-    "./js/hands.js": "./js/hands.js?v=202612090146",
-    "./js/hud.js": "./js/hud.js?v=202612090146",
-    "./js/main.js": "./js/main.js?v=202612090146",
-    "./js/picker.js": "./js/picker.js?v=202612090146",
-    "./js/species/cherry.js": "./js/species/cherry.js?v=202612090146",
-    "./js/species/dahlia.js": "./js/species/dahlia.js?v=202612090146",
-    "./js/species/iris.js": "./js/species/iris.js?v=202612090146",
-    "./js/species/lily.js": "./js/species/lily.js?v=202612090146",
-    "./js/species/magnolia.js": "./js/species/magnolia.js?v=202612090146",
-    "./js/species/orchid.js": "./js/species/orchid.js?v=202612090146",
-    "./js/species/peony.js": "./js/species/peony.js?v=202612090146",
-    "./js/species/registry.js": "./js/species/registry.js?v=202612090146",
-    "./js/species/rose.js": "./js/species/rose.js?v=202612090146",
-    "./js/species/sunflower.js": "./js/species/sunflower.js?v=202612090146",
-    "./js/species/tulip.js": "./js/species/tulip.js?v=202612090146",
-    "./js/tracking.js": "./js/tracking.js?v=202612090146",
-    "./js/utils.js": "./js/utils.js?v=202612090146"
+    "./js/bouquet.js": "./js/bouquet.js?v=202612090334",
+    "./js/constants.js": "./js/constants.js?v=202612090334",
+    "./js/controls.js": "./js/controls.js?v=202612090334",
+    "./js/dev-check.js": "./js/dev-check.js?v=202612090334",
+    "./js/flower-base.js": "./js/flower-base.js?v=202612090334",
+    "./js/hands.js": "./js/hands.js?v=202612090334",
+    "./js/hud.js": "./js/hud.js?v=202612090334",
+    "./js/main.js": "./js/main.js?v=202612090334",
+    "./js/picker.js": "./js/picker.js?v=202612090334",
+    "./js/species/cherry.js": "./js/species/cherry.js?v=202612090334",
+    "./js/species/dahlia.js": "./js/species/dahlia.js?v=202612090334",
+    "./js/species/iris.js": "./js/species/iris.js?v=202612090334",
+    "./js/species/lily.js": "./js/species/lily.js?v=202612090334",
+    "./js/species/magnolia.js": "./js/species/magnolia.js?v=202612090334",
+    "./js/species/orchid.js": "./js/species/orchid.js?v=202612090334",
+    "./js/species/peony.js": "./js/species/peony.js?v=202612090334",
+    "./js/species/registry.js": "./js/species/registry.js?v=202612090334",
+    "./js/species/rose.js": "./js/species/rose.js?v=202612090334",
+    "./js/species/sunflower.js": "./js/species/sunflower.js?v=202612090334",
+    "./js/species/tulip.js": "./js/species/tulip.js?v=202612090334",
+    "./js/tracking.js": "./js/tracking.js?v=202612090334",
+    "./js/utils.js": "./js/utils.js?v=202612090334"
   }
 }
   </script>
-  <script type="module" src="js/main.js?v=202612090146"></script>
+  <script type="module" src="js/main.js?v=202612090334"></script>
 </body>
 </html>

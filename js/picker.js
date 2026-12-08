@@ -2,32 +2,32 @@ import { KEY_SPECIES, CYCLE_MODES, STORAGE_KEY } from './constants.js';
 import { Bouquet } from './bouquet.js';
 import { SPECIES } from './species/registry.js';
 
+// Only one panel open at a time in the small-screen bottom bar
+export function togglePanel(panel) {
+  const open = !panel.classList.contains('open');
+  document.querySelectorAll('.panel.open').forEach((p) => p.classList.remove('open'));
+  panel.classList.toggle('open', open);
+}
+
 export const Picker = (() => {
   const el = document.getElementById('picker');
   const PICKER_ORDER = ['lily', 'iris', 'cherry', 'tulip', 'rose', 'peony', 'dahlia', 'magnolia', 'sunflower', 'orchid'];
 
   function build() {
-    el.innerHTML = '<div class="picker-title"><span class="picker-label">Choose flower</span><span class="picker-current"></span></div>';
-    // On small screens the list folds away; tapping the title opens it
-    el.querySelector('.picker-title').addEventListener('click', () => el.classList.toggle('open'));
-    for (const id of PICKER_ORDER) {
-      const spec = SPECIES[id];
+    el.innerHTML = '<button class="panel-title" type="button"><span class="panel-label">Flower</span><span class="panel-current"></span></button><div class="picker-list"></div>';
+    // On small screens the panel is a chip; tapping the title opens it
+    el.querySelector('.panel-title').addEventListener('click', () => togglePanel(el));
+    const list = el.querySelector('.picker-list');
+    const add = (id, label, extra = '') => {
       const item = document.createElement('div');
-      item.className = 'picker-item';
+      item.className = `picker-item ${extra}`;
       item.dataset.mode = id;
-      item.innerHTML = `<span>${spec.label}</span><span class="dot"></span>`;
+      item.innerHTML = `<span>${label}</span><span class="dot"></span>`;
       item.addEventListener('click', () => select(id));
-      el.appendChild(item);
-    }
-    const div = document.createElement('div');
-    div.className = 'picker-divider';
-    el.appendChild(div);
-    const garden = document.createElement('div');
-    garden.className = 'picker-item';
-    garden.dataset.mode = 'garden';
-    garden.innerHTML = '<span>Garden (all)</span><span class="dot"></span>';
-    garden.addEventListener('click', () => select('garden'));
-    el.appendChild(garden);
+      list.appendChild(item);
+    };
+    for (const id of PICKER_ORDER) add(id, SPECIES[id].label);
+    add('garden', 'Garden (all)', 'garden');
   }
 
   function select(mode) {
@@ -41,7 +41,7 @@ export const Picker = (() => {
     for (const item of el.querySelectorAll('.picker-item')) {
       item.classList.toggle('active', item.dataset.mode === mode);
     }
-    el.querySelector('.picker-current').textContent =
+    el.querySelector('.panel-current').textContent =
       mode === 'garden' ? 'Garden (all)' : (SPECIES[mode]?.label || mode);
   }
 
@@ -56,7 +56,7 @@ export const Picker = (() => {
   }
 
   function setFaded(faded) {
-    el.classList.toggle('faded', faded);
+    el.parentElement.classList.toggle('faded', faded);
   }
 
   function cycleMode() {
