@@ -1,2 +1,4 @@
 .vite/
 .DS_Store
+# Reference animations used while drawing the flowers; not used by the page
+assets/
