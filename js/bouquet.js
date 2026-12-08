@@ -10,6 +10,8 @@ export const Bouquet = (() => {
   let currentMode = 'lily';
   let swayAngle = 0;
   let swayTarget = 0;
+  const particles = [];
+  const particlePool = [];
   const drawOrder = [];
   let particleRng = seededRandom(99);
 
@@ -34,7 +36,6 @@ export const Bouquet = (() => {
   function setMode(mode) {
     currentMode = mode;
     rebuild();
-    petals.length = 0;
     try { localStorage.setItem(STORAGE_KEY, mode); } catch (_) {}
   }
 
@@ -42,89 +43,60 @@ export const Bouquet = (() => {
 
   function init() {
     rebuild();
+    for (let i = 0; i < 12; i++) {
+      particlePool.push({ x: 0, y: 0, life: 0, maxLife: 0, vx: 0, vy: 0, color: '#f0c0d8' });
+    }
   }
 
-  // ── Falling petals: once the bouquet is in full bloom, petals let go of
-  // the flower heads and tumble down, drifting side to side ──
-  const MAX_PETALS = 26;
-  const petals = [];
+  function spawnParticle(x, y, color, rng) {
+    if (particles.length >= 12) return;
+    const p = particlePool[particles.length];
+    p.x = x;
+    p.y = y;
+    p.life = 0;
+    p.color = color;
+    p.maxLife = lerp(2.5, 4.5, rng());
+    p.vx = lerp(8, 18, rng());
+    p.vy = lerp(-25, -12, rng());
+    particles.push(p);
+  }
 
-  function spawnPetal(w, h, grow, swayRad) {
-    const fi = Math.floor(particleRng() * flowers.length);
-    const flower = flowers[fi];
-    const g = clamp(grow * 1.35 - fi * (0.85 / flowers.length), 0, 1);
-    if (g < 0.9) return;
+  function drawParticles(ctx, dt, bloom, w, h, grow, swayRad) {
+    if (bloom < 0.7) return;
     const anchorX = w * 0.68;
-    const sp = flower.stemPoint(anchorX, h, w, h, g, swayRad);
-    // Sprays and branches carry blooms along their length, so spread wider
-    const spread = flower.growsFully ? h * 0.09 : h * 0.03;
-    const lx = sp.x + (particleRng() - 0.5) * spread * 2 - anchorX;
-    const ly = sp.y + (particleRng() - 0.5) * spread - h;
-    // Same transform the bouquet is drawn with (scale, then sway)
-    const c = Math.cos(swayRad);
-    const s = Math.sin(swayRad);
-    const sx = lx * BOUQUET_SCALE;
-    const sy = ly * BOUQUET_SCALE;
-    const spec = SPECIES[flower.speciesId];
-    petals.push({
-      x: anchorX + sx * c - sy * s,
-      y: h + sx * s + sy * c,
-      vy: lerp(4, 12, particleRng()),
-      fall: lerp(45, 75, particleRng()) * (h / 900),
-      drift: lerp(10, 22, particleRng()) * (h / 900),
-      wind: lerp(4, 12, particleRng()) * (h / 900),
-      phase: particleRng() * Math.PI * 2,
-      freq: lerp(0.9, 1.6, particleRng()),
-      spin: lerp(-1.4, 1.4, particleRng()),
-      rot: particleRng() * Math.PI * 2,
-      size: h * lerp(0.014, 0.021, particleRng()) * (spec?.headScale || 1),
-      color: spec?.particle || '#f0c0d8',
-      life: 0,
-    });
-  }
+    const anchorY = h;
 
-  function drawPetal(ctx, p) {
-    // Tumbling: the petal's width flips as it turns over
-    const flip = Math.cos(p.life * p.freq * 2.2 + p.phase);
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(p.rot);
-    ctx.scale(0.35 + 0.65 * Math.abs(flip), 1);
-    const L = p.size;
-    const W = p.size * 0.62;
-    ctx.beginPath();
-    ctx.moveTo(0, L * 0.5);
-    ctx.bezierCurveTo(W, L * 0.25, W * 0.9, -L * 0.45, W * 0.12, -L * 0.5);
-    ctx.lineTo(0, -L * 0.4);
-    ctx.lineTo(-W * 0.12, -L * 0.5);
-    ctx.bezierCurveTo(-W * 0.9, -L * 0.45, -W, L * 0.25, 0, L * 0.5);
-    ctx.fillStyle = p.color;
-    ctx.fill();
-    // The underside shows slightly darker as it turns over
-    if (flip < 0) {
-      ctx.fillStyle = `rgba(60, 20, 40, ${(-flip * 0.22).toFixed(3)})`;
-      ctx.fill();
+    if (particles.length < 12 && particleRng() < 0.02 * bloom) {
+      const fi = Math.floor(particleRng() * flowers.length);
+      const flower = flowers[fi];
+      const g = clamp(grow * 1.35 - fi * (0.85 / flowers.length), 0, 1);
+      const sp = flower.stemPoint(anchorX, anchorY, w, h, g, swayRad);
+      const color = SPECIES[flower.speciesId]?.particle || '#f0c0d8';
+      spawnParticle(
+        sp.x + (particleRng() - 0.5) * 24,
+        sp.y + (particleRng() - 0.5) * 14,
+        color,
+        particleRng
+      );
     }
-    ctx.restore();
-  }
 
-  function drawPetals(ctx, dt, bloom, w, h, grow, swayRad) {
-    // Only spawn near full bloom; petals already falling finish their fall
-    if (bloom > 0.85 && petals.length < MAX_PETALS && particleRng() < dt * 3 * (bloom - 0.85) / 0.15) {
-      spawnPetal(w, h, grow, swayRad);
-    }
-    for (let i = petals.length - 1; i >= 0; i--) {
-      const p = petals[i];
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
       p.life += dt;
-      p.vy = Math.min(p.vy + dt * 40, p.fall);
+      p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.x += (Math.sin(p.life * p.freq + p.phase) * p.drift + p.wind) * dt;
-      p.rot += p.spin * dt + Math.cos(p.life * p.freq + p.phase) * 0.6 * dt;
-      // Fade in quickly, and out over the last stretch before the bottom
-      const alpha = Math.min(p.life / 0.4, 1) * clamp((h - p.y) / (h * 0.12), 0, 1);
-      if (alpha <= 0 && p.life > 0.4) { petals.splice(i, 1); continue; }
-      ctx.globalAlpha = alpha * 0.9;
-      drawPetal(ctx, p);
+      const alpha = clamp(1 - p.life / p.maxLife, 0, 1) * 0.45;
+      if (alpha <= 0) {
+        const last = particles.length - 1;
+        if (i !== last) particles[i] = particles[last];
+        particles.pop();
+        continue;
+      }
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 1.8, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
@@ -168,7 +140,7 @@ export const Bouquet = (() => {
     }
 
     ctx.restore();
-    drawPetals(ctx, dt, bloom, w, h, grow, swayAngle);
+    drawParticles(ctx, dt, bloom, w, h, grow, swayAngle);
   }
 
   return { init, draw, rebuild, setMode, getMode };
