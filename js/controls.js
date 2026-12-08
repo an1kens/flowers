@@ -1,7 +1,7 @@
 import { Tracking } from './tracking.js';
 import { togglePanel } from './picker.js';
 
-// The always-visible Controls panel: how to play, live grow/bloom meters,
+// The always-visible (but quiet) Controls panel: how to play, live grow/bloom meters,
 // buttons for each function (with their keyboard shortcut), and the full
 // list of shortcuts.
 export const Controls = (() => {
@@ -23,9 +23,9 @@ export const Controls = (() => {
       <div class="meter"><span>Grow</span><div class="meter-bar"><span data-bar="grow"></span></div><span class="meter-value" data-val="grow">0%</span></div>
       <div class="meter"><span>Bloom</span><div class="meter-bar"><span data-bar="bloom"></span></div><span class="meter-value" data-val="bloom">0%</span></div>
       <div class="actions">
-        <button type="button" data-act="reset"><span>Fold back down</span><kbd>R</kbd></button>
-        <button type="button" data-act="latch" aria-pressed="false"><span>Hold open</span><span class="state"></span><kbd>M</kbd></button>
-        <button type="button" data-act="swap" aria-pressed="false"><span>Swap hands</span><span class="state"></span><kbd>H</kbd></button>
+        <button type="button" data-act="reset" title="Fold the bouquet back down"><span>Reset</span><kbd>R</kbd></button>
+        <button type="button" data-act="latch" aria-pressed="false" title="Keep the flowers open when you lower your hands"><span>Hold open</span><kbd>M</kbd></button>
+        <button type="button" data-act="swap" aria-pressed="false" title="Swap which hand grows and which blooms"><span>Swap hands</span><kbd>H</kbd></button>
       </div>
       <dl class="keys">
         <dt><kbd>Tab</kbd></dt><dd>next flower</dd>
@@ -54,10 +54,7 @@ export const Controls = (() => {
   function sync() {
     const latched = Tracking.getMode() === 'LATCH';
     latchBtn.setAttribute('aria-pressed', String(latched));
-    latchBtn.querySelector('.state').textContent = latched ? 'on' : 'off';
-    const swapped = Tracking.isSwapped();
-    swapBtn.setAttribute('aria-pressed', String(swapped));
-    swapBtn.querySelector('.state').textContent = swapped ? 'R grows' : 'L grows';
+    swapBtn.setAttribute('aria-pressed', String(Tracking.isSwapped()));
   }
 
   function update(state, howtoText) {

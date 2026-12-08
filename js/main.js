@@ -14,6 +14,8 @@ const statusEl = document.getElementById('status');
 const statusText = statusEl.querySelector('.status-text');
 const statusBar = statusEl.querySelector('.status-bar span');
 const statusBtn = statusEl.querySelector('.status-btn');
+const intro = document.getElementById('intro');
+const introText = intro.querySelector('.intro-text');
 
 let dpr = 1;
 let w = 0;
@@ -141,7 +143,36 @@ function howtoText() {
   return 'Drag up to grow the bouquet, drag right to make it bloom.';
 }
 
+// ── Intro card: sits over the self-playing bouquet until the visitor
+// starts (button, any key, a tap, or simply holding up their hands) ──
+let introOpen = true;
+try { introOpen = sessionStorage.getItem('flowers-intro-seen') !== '1'; } catch (_) {}
+if (!introOpen) intro.classList.add('gone');
+
+function introCopy() {
+  if (inputMode === 'camera') {
+    return 'Hold up both hands. Spread your left thumb and finger to grow the stems, and your right to open the flowers.';
+  }
+  if (inputMode === 'pointer') return 'Drag up to grow the stems, and drag right to open the flowers.';
+  return 'Allow the camera to play with your hands, or just drag on the screen.';
+}
+
+function closeIntro() {
+  if (!introOpen) return;
+  introOpen = false;
+  intro.classList.add('gone');
+  try { sessionStorage.setItem('flowers-intro-seen', '1'); } catch (_) {}
+  canvas.focus?.();
+}
+
+intro.querySelector('.intro-btn').addEventListener('click', closeIntro);
+intro.addEventListener('pointerdown', (e) => { if (e.target === intro) closeIntro(); });
+
 function updateHint() {
+  if (introOpen) {
+    const copy = introCopy();
+    if (introText.textContent !== copy) introText.textContent = copy;
+  }
   const text = howtoText();
   if (hint.textContent !== text) hint.textContent = text;
   Controls.update(Tracking.state, text);
@@ -166,6 +197,7 @@ function render(now) {
     userInteracted = true;
     setStatus({ hidden: true });
   }
+  if (Tracking.state.hands.length > 0) closeIntro();
   if (!userInteracted && !resetting) updateDemo(t);
 
   if (!resetting) Tracking.update();
@@ -233,6 +265,11 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 window.addEventListener('keydown', (e) => {
+  // While the intro is up, any key just dismisses it
+  if (introOpen) {
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); closeIntro(); }
+    return;
+  }
   const step = 0.1;
   if (e.key === 'm') { Tracking.toggleMode(); Controls.sync(); }
   else if (e.key === 'r') startReset();
