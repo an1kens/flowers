@@ -41,3 +41,14 @@ Then open http://localhost:8000. Camera access needs `localhost` or HTTPS.
 
 Hand tracking uses MediaPipe's HandLandmarker (`@mediapipe/tasks-vision`),
 loaded from a CDN.
+
+## Releasing
+
+Before committing a change that will be deployed, run:
+
+```bash
+python3 tools/bump-version.py
+```
+
+It gives every script a fresh version tag in `index.html`, so returning
+visitors don't get a mix of cached old files and new ones.
