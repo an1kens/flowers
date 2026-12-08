@@ -430,6 +430,56 @@ export const FlowerBase = {
     ctx.globalAlpha = a;
   },
 
+  // Points along a cubic Bézier, appended to `out`
+  cubicPoints(p0, c1, c2, p3, n, out = []) {
+    for (let i = out.length ? 1 : 0; i <= n; i++) {
+      const t = i / n;
+      const u = 1 - t;
+      out.push({
+        x: u * u * u * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p3.x,
+        y: u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p3.y,
+      });
+    }
+    return out;
+  },
+
+  // Cumulative lengths so a path can be revealed or sampled by fraction
+  measure(pts) {
+    const acc = [0];
+    for (let i = 1; i < pts.length; i++) {
+      acc.push(acc[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+    }
+    return acc;
+  },
+
+  // Point and direction at a fraction of the path's length
+  pointAt(pts, acc, frac) {
+    const target = acc[acc.length - 1] * clamp(frac, 0, 1);
+    let i = 1;
+    while (i < acc.length - 1 && acc[i] < target) i++;
+    const seg = acc[i] - acc[i - 1] || 1;
+    const k = clamp((target - acc[i - 1]) / seg, 0, 1);
+    const a = pts[i - 1];
+    const b = pts[i];
+    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, angle: Math.atan2(b.y - a.y, b.x - a.x) + Math.PI / 2 };
+  },
+
+  // Draw a path up to `frac` of its length, tapering from w0 to w1
+  drawTaperedPath(ctx, pts, acc, frac, w0, w1, color) {
+    const total = acc[acc.length - 1] * clamp(frac, 0, 1);
+    if (total <= 0) return;
+    ctx.strokeStyle = color;
+    ctx.lineCap = 'round';
+    for (let i = 1; i < pts.length && acc[i - 1] < total; i++) {
+      const end = acc[i] <= total ? pts[i] : this.pointAt(pts, acc, total / acc[acc.length - 1]);
+      ctx.lineWidth = lerp(w0, w1, acc[i - 1] / acc[acc.length - 1]);
+      ctx.beginPath();
+      ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+    }
+  },
+
   // For side-on and two-sided flowers (tulip, iris, orchid, magnolia):
   // point the head along its stem instead of facing out from the bouquet
   drawAlongStem(ctx, f, x, y, t, h, drawFn) {

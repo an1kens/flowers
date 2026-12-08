@@ -16,11 +16,17 @@ export class Orchid {
   constructor(index, rng, layout) {
     this.headScale = 1.0;
     this.speciesId = 'orchid';
+    this.growsFully = true;
     FlowerBase.init(this, index, rng, layout, 3, 4);
     [this.petalColor, this.vein, this.lip] = PALETTES[Math.floor(rng() * PALETTES.length)];
     this.speckles = Array.from({ length: 14 }, () => ({ u: lerp(0.12, 0.42, rng()), v: lerp(-0.4, 0.4, rng()), r: lerp(0.5, 1, rng()) }));
-    this.leafWMul = 0.5;
-    this.leafLenMul = 1.5;
+    // Broad leaves stay low, near the base of the spike
+    for (const leaf of this.leafSlots) leaf.t = lerp(0.03, 0.18, rng());
+    // Arch away from the middle of the bouquet
+    const dx = layout.headX - 0.69;
+    this.side = Math.abs(dx) > 0.02 ? Math.sign(dx) : (index % 2 ? 1 : -1);
+    this.blooms = 4 + Math.floor(rng() * 2); // including the bud at the tip
+    this.tilts = Array.from({ length: 6 }, () => lerp(-0.15, 0.15, rng()));
   }
 
   stemPoint(a, b, w, h, g, s) { return FlowerBase.stemPoint(this, a, b, w, h, g, s); }
@@ -118,7 +124,52 @@ export class Orchid {
     return FlowerBase.drawAlongStem(ctx, this, x, y, t, h, (ctx, sz) => this.drawHead(ctx, sz, bloom));
   }
 
-  draw(ctx, a, b, w, h, g, bl, t, s, sw, cx) {
-    return FlowerBase.draw(ctx, this, a, b, w, h, g, bl, t, s, sw, cx);
+  // A spike that rises, arches over, and carries a row of flowers along the
+  // arch. Flowers open from the base of the arch towards the tip, which
+  // stays a bud, the way real moth orchids open.
+  draw(ctx, ax, ay, w, h, grow, bloom, t, swayRad, stemW) {
+    const sp = this.stemPoint(ax, ay, w, h, 1, swayRad);
+    const sz = FlowerBase.headSize(this, h) * 0.95;
+    const side = this.side;
+    const sway = Math.sin(t * this.swaySpeed + this.swayPhase) * sz * 0.08;
+    const base = { x: sp.ax, y: sp.ay };
+    const apex = { x: lerp(sp.ax, sp.tx, 0.8), y: lerp(sp.ay, sp.ty, 0.86) };
+    const tip = { x: apex.x + side * sz * 2.6 + sway, y: apex.y + sz * 2.2 };
+    const pts = FlowerBase.cubicPoints(base, { x: base.x, y: lerp(base.y, apex.y, 0.5) },
+      { x: apex.x - side * sz * 0.6, y: apex.y + sz * 0.9 }, apex, 24);
+    const riseLen = FlowerBase.measure(pts).at(-1);
+    FlowerBase.cubicPoints(apex, { x: apex.x + side * sz * 1.3, y: apex.y - sz * 0.9 },
+      { x: tip.x - side * sz * 0.1, y: tip.y - sz * 1.3 }, tip, 18, pts);
+    const acc = FlowerBase.measure(pts);
+    const total = acc.at(-1);
+    const archStart = riseLen / total;
+
+    const leafSp = { ...sp, g: Math.min(grow * 3, 1) };
+    FlowerBase.drawBroadLeaves(ctx, leafSp, h * 0.048 * this.layout.scale * 0.9, this);
+    FlowerBase.drawTaperedPath(ctx, pts, acc, grow, stemW * 1.1, stemW * 0.5, '#5f7a3a');
+
+    // Flowers from the tip back to the base, so the nearer ones sit in front
+    for (let k = this.blooms - 1; k >= 0; k--) {
+      const u = lerp(archStart + 0.08, 0.98, k / (this.blooms - 1));
+      if (grow < u) continue;
+      const p = FlowerBase.pointAt(pts, acc, u);
+      const isBud = k === this.blooms - 1;
+      const local = isBud ? 0 : smoothstep(k * 0.12, 0.6 + k * 0.1, bloom);
+      const size = sz * (isBud ? 0.55 : lerp(1, 0.82, k / this.blooms)) * smoothstep(u, u + 0.08, grow);
+      ctx.save();
+      // Short stalk, then the flower hangs just below the arch facing out
+      ctx.strokeStyle = '#6a8a40';
+      ctx.lineWidth = Math.max(0.8, stemW * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x, p.y + size * 0.35);
+      ctx.stroke();
+      ctx.translate(p.x, p.y + size * 0.35);
+      ctx.rotate(this.tilts[k] + side * 0.1);
+      ctx.translate(0, size * 0.25);
+      this.drawHead(ctx, size, isBud ? 0.05 : local);
+      ctx.restore();
+    }
+    return { ...sp, g: grow, x: tip.x, y: tip.y };
   }
 }

@@ -33,7 +33,7 @@ export const GARDEN_SLOTS = [
   { species: 'lily', ...BOUQUET_FAN[9] },
   { species: 'iris', ...BOUQUET_FAN[10] },
   { species: 'rose', ...BOUQUET_FAN[11] },
-  { species: 'lily', ...BOUQUET_FAN[12] },
+  { species: 'orchid', ...BOUQUET_FAN[12] },
   { species: 'iris', ...BOUQUET_FAN[13] },
   { species: 'rose', ...BOUQUET_FAN[14] },
 ];

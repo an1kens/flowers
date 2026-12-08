@@ -17,9 +17,15 @@ export const Bouquet = (() => {
 
   function rebuild() {
     flowers.length = 0;
+    // Branching flowers (orchid sprays, cherry branches) carry several
+    // blooms per stem, so they use fewer stems spread across the fan
+    const stems = SPECIES[currentMode]?.stems;
+    const fan = stems
+      ? Array.from({ length: stems }, (_, i) => BOUQUET_FAN[Math.round((i * 10) / (stems - 1))])
+      : BOUQUET_FAN;
     const slots = currentMode === 'garden'
       ? GARDEN_SLOTS
-      : BOUQUET_FAN.map(layout => ({ species: currentMode, ...layout }));
+      : fan.map(layout => ({ species: currentMode, ...layout }));
 
     for (let i = 0; i < slots.length; i++) {
       const slot = slots[i];
@@ -125,7 +131,12 @@ export const Bouquet = (() => {
     ctx.translate(-anchorX, -anchorY);
 
     for (const item of drawOrder) {
-      flowers[item.i].draw(ctx, anchorX, anchorY, w, h, item.g, bloom, t, swayAngle, stemW, bouquetCX);
+      const f = flowers[item.i];
+      // Staggered growth leaves back stems short, which suits straight
+      // stems; sprays and branches need to finish growing to show flowers
+      let g = item.g;
+      if (f.growsFully) g = clamp(g / clamp(1.35 - item.i * (0.85 / flowers.length), 0.05, 1), 0, 1);
+      f.draw(ctx, anchorX, anchorY, w, h, g, bloom, t, swayAngle, stemW, bouquetCX);
     }
 
     ctx.restore();
